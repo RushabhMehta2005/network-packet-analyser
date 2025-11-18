@@ -1,3 +1,5 @@
 train.csv
 python-service/env/*
 .venv
+/dataset
+/images
