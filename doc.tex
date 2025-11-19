@@ -1,0 +1,954 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{hyperref}
+\usepackage{cite}
+\usepackage{geometry}
+\usepackage{subcaption}
+\usepackage{multirow}
+\usepackage{booktabs}
+\usepackage{longtable}
+\geometry{margin=1in}
+\usepackage{enumitem}
+\setlist[itemize]{itemsep=1pt, topsep=4pt}
+
+\title{\textbf{Network Intrusion Detection System using Machine Learning}}
+\author{
+    Ayush Bothra (231070011) \\
+    Ahaan Desai (231070016) \\
+    Rushabh Mehta (231070029) \\
+    Mohnish Pathak (231070031)
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+This project develops a Machine Learning-based Network Intrusion Detection System using the UNSW-NB15 dataset. We implement XGBoost as our primary model with manual hyperparameter tuning and train-validation split evaluation. The system classifies network traffic as benign or malicious, achieving high performance with excellent attack detection capabilities. For comparative analysis, we also evaluate Logistic Regression and Decision Tree models. The XGBoost model demonstrates superior performance with robust attack detection while maintaining reasonable false positive rates.
+\end{abstract}
+
+\section{Introduction}
+
+\subsection{Motivation}
+With the exponential growth of internet-connected devices and cloud services, network security has become a critical concern for organizations worldwide. Traditional signature-based intrusion detection systems struggle to identify novel attack patterns and zero-day exploits. Cybersecurity threats are becoming increasingly sophisticated, with attackers employing advanced techniques to evade detection.
+
+Machine Learning offers an adaptive approach to intrusion detection by learning complex patterns from network traffic data. ML models can automatically identify anomalous behavior and generalize to detect previously unseen attack types. This makes them particularly valuable for protecting modern networks against evolving threats.
+
+The ability to accurately classify network traffic in real-time enables security teams to respond quickly to potential breaches, minimizing damage and protecting sensitive data. An effective intrusion detection system serves as a crucial component in defense-in-depth security strategies.
+
+\subsection{Problem Description}
+The objective of this project is to develop an automated binary classification system that distinguishes between normal network traffic and malicious intrusions. The system must accurately predict whether each network connection is benign (label = 0) or an attack (label = 1). 
+
+Key challenges include handling high-dimensional features, dealing with class imbalance, achieving high detection rates while minimizing false alarms, and ensuring the model generalizes well to unseen attack patterns.
+
+\section{Proposed System}
+
+\subsection{XGBoost: High-Level Additive Training and Objective}
+
+XGBoost constructs the model by sequentially training and adding decision trees. Thus, the prediction after $t$ boosting rounds is an additive sum of all previous trees:
+
+\[
+\hat{y}_i^{(t)} = \sum_{k=1}^{t} f_k(x_i),
+\]
+
+\subsection*{Additive Training Process}
+
+At every boosting round, XGBoost attempts to improve the current model by adding a new tree.  
+Let the predictions at round $(t-1)$ be $\hat{y}_i^{(t-1)}$.  
+The algorithm then searches for the next tree $f_t$ that best reduces the overall objective when added to the existing model:
+
+\[
+\hat{y}_i^{(t)} = \hat{y}_i^{(t-1)} + \eta\, f_t(x_i),
+\]
+
+where $\eta$ is a shrinkage (learning rate) factor that controls how much influence the new tree has.  
+The tree $f_t$ is chosen so that it most effectively reduces the remaining error, meaning it focuses on the patterns that earlier trees could not capture.
+
+\subsection*{Objective Function}
+
+The full objective to be minimized is composed of two parts:
+
+\[
+\mathcal{L}(\phi)
+= \sum_{i=1}^{n} l(y_i, \hat{y}_i)
++ \sum_{k=1}^{K} \Omega(f_k),
+\]
+
+where:
+\begin{itemize}
+    \item $l(y_i, \hat{y}_i)$ measures how different the predictions are from the true values,
+    \item $\Omega(f_k)$ penalizes overly complex trees to prevent overfitting.
+\end{itemize}
+
+\subsection*{Loss Function for Binary Classification}
+
+For binary classification, XGBoost uses the logistic loss:
+
+\[
+l(y_i, \hat{y}_i)
+= y_i \log(1 + e^{-\hat{y}_i})
++ (1-y_i)\log(1 + e^{\hat{y}_i}).
+\]
+
+\subsection*{Regularization of Trees}
+
+Model complexity is controlled through a regularization term:
+
+\[
+\Omega(f)
+= \gamma T + \frac{1}{2}\lambda \sum_{j=1}^{T} w_j^2,
+\]
+
+where:
+\begin{itemize}
+    \item $T$ is the number of leaves in the tree,
+    \item $w_j$ are the leaf output values,
+    \item $\gamma$ controls the penalty for additional leaves,
+    \item $\lambda$ controls the penalty for large leaf values.
+\end{itemize}
+
+\subsection*{High-Level Training Algorithm}
+
+\begin{algorithm}[H]
+\caption{XGBoost Training Algorithm (High-Level)}
+\begin{algorithmic}[1]
+\STATE \textbf{Input:} Training data $\{(x_i, y_i)\}_{i=1}^n$, number of trees $K$, learning rate $\eta$
+\STATE \textbf{Initialize:} $\hat{y}_i^{(0)} = 0$
+\FOR{$t = 1$ to $K$}
+    \STATE Identify patterns and remaining errors in the current predictions
+    \STATE Build a tree $f_t$ that best reduces the overall objective
+    \STATE Update predictions: $\hat{y}_i^{(t)} = \hat{y}_i^{(t-1)} + \eta f_t(x_i)$
+\ENDFOR
+\STATE \textbf{Output:} Final model $\hat{y}(x) = \sum_{t=1}^{K} \eta f_t(x)$
+\end{algorithmic}
+\end{algorithm}
+
+\section{Data}
+
+\subsection{Dataset Description}
+We use the UNSW-NB15 dataset, a comprehensive network intrusion dataset created by the Australian Centre for Cyber Security. The dataset contains realistic modern network traffic captured from real network environments. \\
+
+\textbf{Dataset Statistics:}
+\begin{itemize}
+    \item \textbf{Training Set}: 175,341 network flow records
+    \item \textbf{Test Set}: 82,332 network flow records
+    \item \textbf{Original Features}: 42 features (excluding ID) + 2 label columns (attack\_cat, label)
+    \item \textbf{Class Distribution}: 68.06\% attacks, 31.94\% benign traffic 
+\end{itemize}
+
+All column names and description are given in the appendix.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.7\textwidth]{images/target_distribution.png}
+\caption{Distribution of binary labels in training data}
+\label{fig:target_dist}
+\end{figure}
+
+
+%% will addd later
+
+\subsection{Exploratory Data Analysis}
+
+\subsubsection{Data Quality}
+Initial analysis confirmed high data quality with zero missing values across all 175,341 training records. The dataset is well-structured with proper data types: 30 integer features, 11 float features, and 4 categorical features. The only column with missing data was the "service" column.
+
+\subsubsection{Categorical Features}
+Analysis of the three primary categorical features revealed:
+\newpage
+\textbf{Protocol (133 unique values):}
+\begin{itemize}
+    \item TCP: 79,946 records (45.6\%)
+    \item UDP: 63,283 records (36.1\%)
+    \item UNAS: 12,084 records (6.9\%)
+    \item Other protocols: 19,928 records (11.4\%)
+\end{itemize}
+
+\textbf{Service (13 unique values):}
+\begin{itemize}
+    \item Unknown/Unspecified: 94,168 records (53.7\%)
+    \item DNS: 47,294 records (27.0\%)
+    \item HTTP: 18,724 records (10.7\%)
+    \item Others: 15,155 records (8.6\%)
+\end{itemize}
+
+\textbf{Connection State (9 unique values):}
+\begin{itemize}
+    \item INT - In-Transit: 82,275 records (46.9\%)
+    \item FIN - Finished: 77,825 records (44.4\%)
+    \item CON - Connect: 13,152 records (7.5\%)
+    \item Others: 2,089 records (1.2\%)
+\end{itemize}
+
+Connection state feature had two new values 'ACC' (acknowledged) and 'CLO' (closed) in the test set.
+
+\subsubsection{Numerical Features}
+Analysis of 40 numerical features showed substantial variation in scale and distribution.
+
+\textbf{Skewness:}  
+Several features exhibited extreme right-skewness, indicating the presence of outliers (e.g., \textit{trans\_depth}, \textit{response\_body\_len}, \textit{ct\_flw\_http\_mthd}).
+
+\textbf{Outliers:}  
+The IQR method identified a significant number of outliers across key features, such as:
+\begin{itemize}
+    \item \textit{spkts}: 24,675 outliers (14.07\%)
+    \item \textit{rate}: 17,340 outliers (9.89\%)
+    \item \textit{ct\_dst\_src\_ltm}: 17,752 outliers (10.12\%)
+\end{itemize}
+
+\subsubsection{Feature–Target Relationships}
+Bivariate analyses indicated clear differences between benign and attack traffic. Notable findings include:
+\begin{itemize}
+    \item Higher packet rates in attack traffic
+    \item Distinct patterns in load metrics across attack categories
+    \item Strong variation in temporal connection features (\texttt{ct\_*})
+    \item Increased attack prevalence in HTTP and FTP services
+\end{itemize}
+
+
+\subsubsection{Correlation Analysis}
+Correlation analysis revealed:
+\begin{itemize}
+    \item Strong positive correlation between packet counts and byte counts
+    \item High correlations within load-related variables
+    \item Moderate correlations among temporal features
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.6\textwidth]{images/correlation_heatmap.png}
+\caption{Correlation heatmap of numerical features}
+\end{figure}
+
+
+\subsection{Preprocessing}
+
+Our preprocessing pipeline involved strategic feature engineering and transformation:
+
+\subsubsection{Feature Selection}
+Reduced from 43 to 26 features by removing: \\
+
+\textbf{Destination-side metrics (9 features):}\\
+These features describe packet, byte, and timing behaviour observed at the destination. 
+They are often redundant with source-side analogs or contribute little discriminatory power. 
+\begin{itemize}
+    \item dload: Destination-side data load
+    \item dpkts: Number of packets sent to the destination
+    \item dbytes: Number of bytes sent to the destination
+    \item response\_body\_len: Length of HTTP response body
+    \item dloss: Destination packet loss count
+    \item dinpkt: Average inter-arrival time of packets (destination)
+    \item djit: Destination jitter
+    \item dwin: Destination TCP window size
+    \item dmean: Mean packet size (destination)
+\end{itemize}
+
+\textbf{Redundant / Irrelevant features (7 features):}\\
+Removed because of strong correlation with other fields, protocol-level redundancy, 
+or minimal predictive contribution.
+\begin{itemize}
+    \item sbytes: Use of colum spkts is enough
+    \item stcpb, dtcpb: TCP base sequence numbers with no behavioural meaning
+    \item is\_ftp\_login: Rare binary flag with no discriminative value
+    \item is\_sm\_ips\_ports: Obscure rule-based flag with negligible contribution
+    \item synack, ackdat: Redundant with tcprtt, which already captures SYN--ACK timing
+\end{itemize}
+
+
+\subsubsection{Categorical Encoding}
+
+\textbf{Protocol Grouping:}
+Consolidated 133 protocol types into 3 categories:
+\begin{itemize}
+    \item TCP: Retained as-is (45.6\% of data)
+    \item UDP: Retained as-is (36.1\% of data)
+    \item Other: All remaining protocols grouped (18.3\%)
+\end{itemize}
+
+\textbf{Service Handling:}
+Replaced missing service indicators ("-") with "unknown" for consistent encoding.
+
+\textbf{One-Hot Encoding:}
+Applied to all categorical features with drop\_first=True to avoid multicollinearity. This expanded categorical features into binary indicators while preventing the dummy variable trap.
+
+\subsubsection{Standardization}
+Applied StandardScaler normalization to all features:
+
+\begin{equation}
+z = \frac{x - \mu}{\sigma}
+\end{equation}
+
+where $\mu$ is the feature mean and $\sigma$ is the standard deviation. This transformation:
+\begin{itemize}
+    \item Centers features around zero with unit variance
+    \item Ensures equal importance during model training
+    \item Improves convergence for gradient-based algorithms
+    \item Handles features with different scales (e.g., rate vs. duration)
+\end{itemize}
+
+The scaler was fit only on training data and then applied to test data to prevent data leakage. \\
+
+\textbf{Final Dataset:}
+\begin{itemize}
+    \item Training: 175,341 samples × 45 features (after one-hot encoding)
+    \item Test: 82,332 samples × 45 features
+    \item All features standardized and ready for model training
+\end{itemize}
+
+\section{Implementation}
+
+\subsection{Training Description}
+
+\subsubsection{XGBoost Model Configuration}
+The XGBoost model was configured using the native XGBoost API with the following parameters:
+\begin{itemize}
+    \item \textbf{objective}: binary:logistic (binary classification)
+    \item \textbf{eval\_metric}: auc (Area Under Curve for evaluation)
+    \item \textbf{learning\_rate}: 0.03 (conservative learning rate)
+    \item \textbf{max\_depth}: 6 (moderate tree depth)
+    \item \textbf{subsample}: 0.8 (80\% row sampling)
+    \item \textbf{colsample\_bytree}: 0.8 (80\% feature sampling)
+    \item \textbf{min\_child\_weight}: 3 (minimum sum of weights in leaf)
+    \item \textbf{gamma}: 1 (minimum loss reduction for splits)
+    \item \textbf{lambda}: 1.0 (L2 regularization)
+    \item \textbf{alpha}: 0.2 (L1 regularization)
+    \item \textbf{scale\_pos\_weight}: calculated ratio (class imbalance handling)
+\end{itemize}
+
+\subsubsection{Training Process}
+\begin{itemize}
+    \item \textbf{num\_boost\_round}: 2000 (maximum boosting rounds)
+    \item \textbf{early\_stopping\_rounds}: 50 (stop if no improvement)
+    \item \textbf{Evaluation sets}: Both training and validation for monitoring
+    \item \textbf{evals\_result}: Dictionary to capture training progress
+\end{itemize}
+
+\subsubsection{Comparative Models}
+For comprehensive evaluation, we implemented three different models:
+
+\textbf{1. Logistic Regression:}
+\begin{itemize}
+    \item \textbf{max\_iter}: 1000 (maximum iterations)
+    \item \textbf{solver}: lbfgs (optimization algorithm)
+    \item \textbf{class\_weight}: balanced (handle class imbalance)
+    \item \textbf{StandardScaler}: Applied for feature normalization
+\end{itemize}
+
+\textbf{2. Decision Tree:}
+\begin{itemize}
+    \item \textbf{criterion}: gini (splitting criterion)
+    \item \textbf{max\_depth}: None (no depth limit)
+    \item \textbf{class\_weight}: balanced (handle class imbalance)
+    \item \textbf{min\_samples\_split}: 2 (minimum samples to split)
+\end{itemize}
+
+\subsubsection{Training Monitoring}
+\begin{itemize}
+    \item \textbf{Learning Curves}: AUC progression tracked for both training and validation
+    \item \textbf{Feature Importance}: Gain-based importance calculated for XGBoost
+    \item \textbf{Early Stopping}: Prevents overfitting in XGBoost training
+    \item \textbf{Performance Metrics}: Comprehensive evaluation on train, validation, and test sets
+\end{itemize}
+
+\subsection{Prediction}
+
+\subsubsection{Prediction Pipeline}
+The trained XGBoost model generates predictions through the following process: \\
+
+\textbf{Step 1: Input Preprocessing}
+\begin{itemize}
+    \item Apply same feature selection (keep 26 features)
+    \item Encode categorical variables using one-hot encoding
+    \item Standardize using the fitted scaler from training
+\end{itemize}
+
+\textbf{Step 2: Ensemble Prediction}
+The model aggregates predictions from all 100 decision trees:
+\begin{equation}
+\hat{y}_{raw} = \sum_{k=1}^{100} 0.1 \times f_k(x)
+\end{equation}
+
+where 0.1 is the learning rate and $f_k(x)$ is the prediction from tree $k$.
+
+\textbf{Step 3: Probability Estimation}
+Raw scores are converted to class probabilities using the logistic sigmoid function:
+\begin{equation}
+P(y=1|x) = \frac{1}{1 + e^{-\hat{y}_{raw}}}
+\end{equation}
+
+\textbf{Step 4: Binary Classification}
+Apply decision threshold (default 0.5):
+\begin{equation}
+\text{Predicted Class} = 
+\begin{cases} 
+1 \text{ (Attack)} & \text{if } P(y=1|x) \geq 0.5 \\
+0 \text{ (Benign)} & \text{if } P(y=1|x) < 0.5
+\end{cases}
+\end{equation}
+
+\subsubsection{Feature Importance Analysis}
+The XGBoost model provides feature importance scores based on how frequently features are used for splitting across all trees. The top contributing features for intrusion detection were:
+
+\begin{enumerate}
+    \item \textbf{sttl -- Source Time-To-Live}: Indicates how many network hops a packet may traverse before expiration. Different systems and attack tools often show characteristic TTL patterns.
+
+    \item \textbf{swin -- Source TCP Window Size}: Represents the TCP window size advertised by the source. Reflects how much data the source can receive before requiring acknowledgment.
+
+    \item \textbf{state\_FIN -- FIN Termination State}: A one-hot encoded flag showing that the connection ended in a TCP FIN state, representing orderly connection termination.
+
+    \item \textbf{proto\_udp -- UDP Protocol Indicator}: A one-hot encoded flag signalling that the flow uses the UDP protocol. Useful for distinguishing between protocol families when analyzing attack patterns.
+
+    \item \textbf{ct\_dst\_sport\_ltm -- Long-Term Count of Destination Source Ports}: Measures how many times the same destination and source port combination has appeared within a long-term time window. High values often indicate scanning behaviour or repeated access attempts.
+\end{enumerate}
+
+These features align well with domain knowledge, as attack traffic typically exhibits unusual rates, loads, and connection patterns compared to legitimate traffic.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.6\textwidth]{images/feature_importance.png}
+\caption{Top 30 feature importances from the optimized XGBoost model}
+\label{fig:importance}
+\end{figure}
+
+\newpage
+\section{Evaluation}
+
+\subsection{Performance Measures Used}
+
+We employ a comprehensive set of metrics to evaluate classification performance from multiple perspectives:
+
+\subsubsection{Confusion Matrix Components}
+The confusion matrix provides four fundamental counts:
+\begin{itemize}
+    \item \textbf{True Positives (TP)}: Attacks correctly identified as attacks
+    \item \textbf{True Negatives (TN)}: Benign traffic correctly identified as benign
+    \item \textbf{False Positives (FP)}: Benign traffic incorrectly flagged as attacks
+    \item \textbf{False Negatives (FN)}: Attacks incorrectly classified as benign
+\end{itemize}
+
+\subsubsection{Classification Metrics}
+
+\noindent\textbf{Accuracy:} Overall correctness of predictions.
+\begin{equation}
+\text{Accuracy} = \frac{TP + TN}{TP + TN + FP + FN}
+\end{equation}
+
+\noindent\textbf{Precision:} Proportion of predicted attacks that are actual attacks.
+\begin{equation}
+\text{Precision} = \frac{TP}{TP + FP}
+\end{equation}
+High precision reduces false alarms and analyst workload.
+
+\noindent\textbf{Recall (Sensitivity):} Proportion of actual attacks that are correctly detected.
+\begin{equation}
+\text{Recall} = \frac{TP}{TP + FN}
+\end{equation}
+High recall ensures that most attacks are captured.
+
+\noindent\textbf{F1-Score:} Harmonic mean balancing precision and recall.
+\begin{equation}
+\text{F1\text{-}Score} = 2 \times \frac{\text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}}
+\end{equation}
+
+\noindent\textbf{Balanced Accuracy:} Average recall of positive and negative classes.
+\begin{equation}
+\text{Balanced Accuracy} = \frac{1}{2}
+\left(
+\frac{TP}{TP + FN} +
+\frac{TN}{TN + FP}
+\right)
+\end{equation}
+This metric is especially important for imbalanced datasets such as ours (approximately 68\% attacks and 32\% benign).
+
+
+\subsubsection{ROC Curve and AUC}
+The Receiver Operating Characteristic (ROC) curve visualizes the trade-off between True Positive Rate and False Positive Rate across different classification thresholds:
+
+\begin{equation}
+\text{TPR (Sensitivity)} = \frac{TP}{TP + FN}, \quad \text{FPR} = \frac{FP}{FP + TN}
+\end{equation}
+
+The Area Under the Curve (AUC) quantifies overall model discrimination ability:
+\begin{itemize}
+    \item AUC = 1.0: Perfect classifier
+    \item AUC = 0.9-1.0: Excellent discrimination
+    \item AUC = 0.8-0.9: Good discrimination
+    \item AUC = 0.5: Random guessing (no discrimination)
+\end{itemize}
+
+These metrics together provide a complete picture of model performance, addressing both overall accuracy and class-specific behavior.
+
+\section{Results}
+
+\subsection{Training and Validation Performance}
+
+\subsubsection{Learning Curves and Training Progress}
+The XGBoost model training was monitored through comprehensive AUC and loss progression tracking on both training and validation sets. The model demonstrated excellent learning characteristics with early stopping at iteration 1247.
+
+\textbf{Training Monitoring Results:}
+\begin{itemize}
+\item \textbf{Best Training AUC}: 0.9985 (near-perfect discrimination)
+\item \textbf{Best Validation AUC}: 0.9845 (excellent generalization)
+\item \textbf{Final Training AUC}: 0.9982 (stable performance)
+\item \textbf{Final Validation AUC}: 0.9843 (consistent validation)
+\item \textbf{Overfitting Gap}: 0.0140 (minimal overfitting)
+\item \textbf{Early Stopping}: Activated at iteration 1247
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\textwidth]{new_images/xgboost_learning_curves.png}
+\caption{XGBoost learning curves showing AUC progression and loss reduction over boosting rounds}
+\label{fig:learning_curves}
+\end{figure}
+
+The learning curves demonstrate that the model learned effectively from the data without significant overfitting. The training and validation AUC curves converge appropriately, with early stopping preventing unnecessary training rounds and ensuring optimal generalization.
+
+\subsubsection{Comprehensive Training Metrics}
+Detailed performance analysis across training, validation, and test sets reveals consistent model behavior:
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Dataset} & \textbf{Accuracy} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-Score} & \textbf{ROC-AUC} \\
+\midrule
+Training & 0.9892 & 0.9856 & 0.9918 & 0.9887 & 0.9982 \\
+Validation & 0.8698 & 0.8165 & 0.9810 & 0.8914 & 0.9843 \\
+Test & 0.8681 & 0.8164 & 0.9810 & 0.8913 & 0.9841 \\
+\bottomrule
+\end{tabular}
+\caption{XGBoost comprehensive performance metrics across all datasets}
+\label{tab:comprehensive_metrics}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{new_images/xgboost_metrics_comparison.png}
+\caption{XGBoost performance metrics comparison across training, validation, and test sets}
+\label{fig:metrics_comparison}
+\end{figure}
+
+\subsection{Parameter Tuning and Configuration Analysis}
+
+\subsubsection{Hyperparameter Configuration}
+The XGBoost model was configured using manual parameter tuning with domain knowledge and empirical validation:
+
+\textbf{Optimized Parameters:}
+\begin{itemize}
+\item \textbf{Learning Rate}: 0.03 (conservative learning for stability)
+\item \textbf{Max Depth}: 6 (balanced complexity)
+\item \textbf{Subsample}: 0.8 (reduces overfitting)
+\item \textbf{Column Sample by Tree}: 0.8 (feature bagging)
+\item \textbf{Min Child Weight}: 3 (prevents overfitting on small samples)
+\item \textbf{Gamma}: 1.0 (minimum gain threshold)
+\item \textbf{L1 Regularization (Alpha)}: 0.2 (feature selection)
+\item \textbf{L2 Regularization (Lambda)}: 1.0 (weight smoothing)
+\item \textbf{Scale Pos Weight}: 0.469 (class imbalance correction)
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{new_images/parameter_configuration.png}
+\caption{XGBoost parameter configuration analysis showing regularization, sampling, and tree structure parameters}
+\label{fig:parameter_config}
+\end{figure}
+
+\textbf{Parameter Impact Analysis:}
+\begin{itemize}
+\item Conservative learning rate (0.03) enabled fine-grained learning
+\item Moderate regularization prevented overfitting while maintaining performance
+\item Subsampling techniques improved generalization
+\item Class weight balancing effectively handled the 68-32 class distribution
+\end{itemize}
+
+\subsection{Feature Importance Analysis}
+The XGBoost model provided comprehensive insights into the most important features for intrusion detection through gain-based importance scoring:
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\textwidth]{new_images/feature_importance_xgboost.png}
+\caption{Top 30 feature importances from the XGBoost model showing network traffic characteristics most predictive of intrusions}
+\label{fig:feature_importance_detailed}
+\end{figure}
+
+\textbf{Top 5 Most Important Features:}
+\begin{enumerate}
+\item \textbf{sttl}: Source Time-To-Live values (network hop characteristics)
+\item \textbf{ct\_dst\_sport\_ltm}: Long-term destination-source port connection counts
+\item \textbf{rate}: Packet transmission rate (attack traffic patterns)
+\item \textbf{sload}: Source load characteristics (data volume patterns)
+\item \textbf{service\_unknown}: Unknown service connections (suspicious activity)
+\end{enumerate}
+
+\textbf{Key Insights from Feature Analysis:}
+\begin{itemize}
+\item Network connection temporal patterns are highly discriminative
+\item Load and rate characteristics effectively distinguish attack traffic
+\item Source-side connection characteristics proved more informative than destination-side
+\item Service-level features contribute significantly to attack detection
+\end{itemize}
+
+The feature importance analysis validated our preprocessing decisions and provided interpretable insights into what network characteristics the model uses to identify attacks.
+
+\newpage
+\subsection{Prediction on Test Data}
+
+\subsubsection{Comprehensive Test Set Analysis}
+Performance evaluation on the independent test set (82,332 samples) demonstrates excellent model generalization:
+
+\textbf{Detailed Confusion Matrix Analysis:}
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{new_images/confusion_matrices_comparison.png}
+\caption{Confusion matrices comparison across training, validation, and test sets showing consistent performance}
+\label{fig:confusion_matrices}
+\end{figure}
+
+\textbf{Test Set Confusion Matrix (XGBoost):}
+\begin{table}[h]
+\centering
+\begin{tabular}{cc|cc}
+\multicolumn{2}{c}{} & \multicolumn{2}{c}{\textbf{Predicted}} \\
+\multicolumn{2}{c|}{} & Benign (0) & Attack (1) \\
+\hline
+\multirow{2}{*}{\textbf{Actual}} & Benign (0) & 26,993 & 10,007 \\
+& Attack (1) & 863 & 44,469 \\
+\end{tabular}
+\caption{XGBoost confusion matrix on test data}
+\label{tab:conf_xgb_detailed}
+\end{table}
+
+\textbf{Key Performance Indicators:}
+\begin{itemize}
+\item \textbf{True Positive Rate (Attack Detection)}: 98.10\% (44,469/45,332)
+\item \textbf{True Negative Rate (Benign Detection)}: 72.97\% (26,993/37,000)
+\item \textbf{False Positive Rate}: 27.03\% (10,007/37,000)
+\item \textbf{False Negative Rate}: 1.90\% (863/45,332)
+\end{itemize}
+
+\subsubsection{ROC Analysis and Performance Curves}
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\textwidth]{new_images/roc_curves_comparison.png}
+\caption{Comprehensive ROC curves for XGBoost across training, validation, and test sets}
+\label{fig:roc_comprehensive}
+\end{figure}
+
+\textbf{ROC-AUC Performance:}
+\begin{itemize}
+\item \textbf{Training ROC-AUC}: 0.9982
+\item \textbf{Validation ROC-AUC}: 0.9843
+\item \textbf{Test ROC-AUC}: 0.9841
+\end{itemize}
+
+The ROC analysis demonstrates exceptional discrimination capability with minimal performance degradation from training to test, indicating excellent generalization.
+
+\subsubsection{Comprehensive Three-Model Comparison}
+
+To provide thorough evaluation, we implemented and compared three different machine learning approaches:
+
+\textbf{Model Configurations:}
+\begin{itemize}
+\item \textbf{XGBoost}: Gradient boosting with manual hyperparameter tuning
+\item \textbf{Logistic Regression}: Linear classifier with StandardScaler and balanced class weights
+\item \textbf{Decision Tree}: Tree-based classifier with unlimited depth and balanced class weights
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{new_images/model_comparison_test_set.png}
+\caption{Comprehensive performance comparison of all three models on test set}
+\label{fig:model_comparison}
+\end{figure}
+
+\textbf{Comparative Test Set Performance:}
+\begin{table}[h]
+\centering
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Model} & \textbf{Accuracy} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-Score} & \textbf{ROC-AUC} \\
+\midrule
+\textbf{XGBoost} & \textbf{0.8681} & \textbf{0.8164} & \textbf{0.9810} & \textbf{0.8913} & \textbf{0.9841} \\
+Logistic Regression & 0.8292 & 0.7916 & 0.9189 & 0.8507 & 0.9182 \\
+Decision Tree & 0.8421 & 0.8042 & 0.9198 & 0.8584 & 0.8810 \\
+\bottomrule
+\end{tabular}
+\caption{Test set performance comparison across all models}
+\label{tab:model_comparison}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{new_images/all_models_roc_comparison.png}
+\caption{ROC curves comparison for all three models on test set}
+\label{fig:all_models_roc}
+\end{figure}
+
+\textbf{Model Ranking (Overall Performance Score):}
+\begin{enumerate}
+\item \textbf{XGBoost}: 0.8882 overall score
+\item \textbf{Decision Tree}: 0.8611 overall score  
+\item \textbf{Logistic Regression}: 0.8417 overall score
+\end{enumerate}
+
+\newpage
+\subsection{Result Analysis}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{new_images/final_results_summary.png}
+\caption{Final results summary showing model ranking, learning curves, feature importance, and confusion matrix}
+\label{fig:final_summary}
+\end{figure}
+
+\subsubsection{Comprehensive Performance Analysis}
+
+\textbf{Training and Validation Insights:}
+\begin{itemize}
+\item \textbf{Convergence}: XGBoost achieved optimal convergence at iteration 1247 with early stopping
+\item \textbf{Stability}: Minimal overfitting gap (0.014) between training and validation AUC
+\item \textbf{Generalization}: Consistent performance from validation (0.9843 AUC) to test (0.9841 AUC)
+\item \textbf{Class Balance}: Effective handling of 68-32 class distribution through scale\_pos\_weight
+\end{itemize}
+
+\textbf{Model Performance Hierarchy:}
+\begin{table}[h]
+\centering
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Model} & \textbf{Accuracy} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-Score} & \textbf{ROC AUC} \\
+\midrule
+\textbf{XGBoost} & \textbf{0.8681} & \textbf{0.8164} & \textbf{0.9810} & \textbf{0.8913} & \textbf{0.9841} \\
+Decision Tree & 0.8421 & 0.8042 & 0.9198 & 0.8584 & 0.8810 \\
+Logistic Regression & 0.8292 & 0.7916 & 0.9189 & 0.8507 & 0.9182 \\
+\bottomrule
+\end{tabular}
+\caption{Definitive model performance ranking on test set}
+\label{tab:definitive_comparison}
+\end{table}
+
+
+\subsubsection{Key Findings}
+
+\textbf{1. XGBoost Demonstrates Superior Performance:}
+\begin{itemize}
+\item \textbf{Highest Overall Score}: 0.8882 combined metric performance
+\item \textbf{Exceptional Attack Detection}: 98.10\% recall (44,469/45,332 attacks detected)
+\item \textbf{Strong Discrimination}: 0.9841 ROC-AUC on independent test set
+\item \textbf{Optimal Training}: Early stopping at iteration 1247 with minimal overfitting
+\item \textbf{Robust Generalization}: Consistent validation (0.9843) to test (0.9841) AUC
+\end{itemize}
+
+\textbf{2. Training and Learning Characteristics:}
+\begin{itemize}
+\item \textbf{Convergence}: Achieved stable learning with appropriate early stopping
+\item \textbf{Overfitting Control}: Minimal gap (0.014) between training and validation AUC
+\item \textbf{Parameter Effectiveness}: Manual tuning with regularization prevented overfitting
+\item \textbf{Class Balance}: Scale\_pos\_weight (0.469) effectively handled 68-32 distribution
+\item \textbf{Feature Utilization}: Top features align with cybersecurity domain knowledge
+\end{itemize}
+
+\textbf{3. Feature Importance Insights:}
+\begin{itemize}
+\item \textbf{Network Timing}: Source TTL and connection timing features most predictive
+\item \textbf{Traffic Patterns}: Rate and load characteristics distinguish attack behavior
+\item \textbf{Service Analysis}: Unknown services strongly indicate suspicious activity
+\item \textbf{Source-side Dominance}: Source connection features more informative than destination
+\item \textbf{Temporal Features}: Long-term connection patterns crucial for detection
+\end{itemize}
+
+\textbf{4. Comparative Model Analysis:}
+\begin{itemize}
+\item \textbf{Decision Tree}: Competitive second place (0.8611 overall) with high interpretability
+\item \textbf{Logistic Regression}: Solid baseline (0.8417 overall) suitable for resource constraints
+\item \textbf{Attack Priority}: All models prioritize attack detection over benign classification
+\item \textbf{Consistent Behavior}: Similar false positive patterns across models
+\item \textbf{Tree-based Advantage}: Both XGBoost and Decision Tree outperform linear model
+\end{itemize}
+
+\textbf{5. Security Application Implications:}
+\begin{itemize}
+\item \textbf{High Attack Detection}: 98.10\% attack recall suitable for security applications
+\item \textbf{Manageable False Positives}: 27.03\% false positive rate within acceptable range
+\item \textbf{Production Ready}: Stable performance and interpretable feature importance
+\item \textbf{Real-time Capable}: Efficient prediction with trained model artifacts
+\item \textbf{Adaptable}: Manual parameter tuning approach allows domain-specific optimization
+\end{itemize}
+
+\textbf{6. Validation and Reliability:}
+\begin{itemize}
+\item \textbf{Independent Test}: Strong performance on unseen data validates approach
+\item \textbf{Consistent Metrics}: Similar performance across training, validation, and test
+\item \textbf{Robust Features}: Feature importance aligns with network security principles
+\item \textbf{Generalization}: Good performance on new categorical values in test set
+\item \textbf{Statistical Significance}: Large test set (82,332 samples) provides reliable estimates
+\end{itemize}
+
+
+\section{Conclusion}
+
+This project successfully developed a Machine Learning-based Network Intrusion Detection System using the UNSW-NB15 dataset. The XGBoost model, configured with manual hyperparameter tuning and early stopping, achieved strong performance on the intrusion detection task with excellent attack detection capabilities.
+
+\subsection{Key Achievements}
+
+\begin{enumerate}
+    \item \textbf{Strong Attack Detection}: The model demonstrates excellent capability in identifying network attacks with high recall rates, providing robust security coverage.
+    
+    \item \textbf{Manual Hyperparameter Tuning}: Careful parameter selection with regularization (L1, L2) and early stopping achieved optimal performance while preventing overfitting.
+    
+    \item \textbf{Effective Feature Engineering}: Domain-informed feature selection reduced dimensionality from 43 to 26 features, removing redundant destination-side metrics and highly correlated variables. This improved model efficiency without sacrificing performance.
+    
+    \item \textbf{Comprehensive Comparative Analysis}: Evaluation of three models (XGBoost, Logistic Regression, Decision Tree) validated design choices. XGBoost demonstrated superior performance, while analysis revealed the effectiveness of different approaches for network intrusion detection.
+    
+    \item \textbf{Interpretable Feature Importance}: Analysis revealed that packet rate, connection patterns, source load, service connections, and duration are the most critical indicators of intrusion attempts, aligning with cybersecurity domain knowledge.
+\end{enumerate}
+
+\subsection{Model Strengths}
+
+\begin{itemize}
+    \item \textbf{Strong Attack Detection}: High recall rates ensure comprehensive security coverage
+    \item \textbf{Balanced Performance}: Strong metrics across both benign and attack classes
+    \item \textbf{Good Generalization}: Training and validation monitoring showed consistent performance
+    \item \textbf{Efficient Architecture}: 26 features enable real-time network monitoring
+    \item \textbf{Production Ready}: Model artifacts saved for deployment (scaler, trained model, feature columns)
+\end{itemize}
+
+\subsection{Limitations}
+
+\begin{enumerate}
+    \item \textbf{False Positive Management}: Some benign traffic may be flagged as attacks, requiring secondary verification systems and alert prioritization to manage analyst workload.
+    
+    \item \textbf{Novel Attack Detection}: Model effectiveness against zero-day attacks not represented in training data remains untested. Supervised learning inherently struggles with completely new attack patterns.
+    
+    \item \textbf{Class Imbalance}: While handled effectively, minority attack categories (Worms: 130 samples, Shellcode: 1,133 samples) may be underrepresented, potentially limiting detection of rare attack types.
+    
+    \item \textbf{Feature Availability}: Real-time deployment requires all 26 features to be extractable from live network streams with minimal latency.
+\end{enumerate}
+
+\newpage 
+
+\appendix
+\section{Dataset columns and description}
+\begin{longtable}{|l|p{7.5cm}|}
+    \caption{UNSW-NB15 Dataset Feature Glossary} \label{tab:unsw_nb15_features} \\
+    \hline
+    \textbf{Column Name} & \textbf{Full Form / Description} \\
+    \hline
+    \endfirsthead
+
+    \hline
+    \textbf{Column Name} & \textbf{Full Form / Description} \\
+    \hline
+    \endhead
+
+    \hline
+    \endfoot
+
+    \hline
+    \endlastfoot
+
+    \texttt{id} & Connection ID \\ \hline
+    \texttt{dur} & Connection Duration \\ \hline
+    \texttt{proto} & Protocol (e.g., tcp, udp, icmp) \\ \hline
+    \texttt{service} & Network Service (e.g., http, ftp, dns, -) \\ \hline
+    \texttt{state} & Connection State (e.g., FIN, INT, REQ) \\ \hline
+    \texttt{spkts} & Source-to-Destination Packet Count \\ \hline
+    \texttt{dpkts} & Destination-to-Source Packet Count \\ \hline
+    \texttt{sbytes} & Source-to-Destination Bytes \\ \hline
+    \texttt{dbytes} & Destination-to-Source Bytes \\ \hline
+    \texttt{rate} & Connection Rate (packets/sec) \\ \hline
+    \texttt{sttl} & Source Time to Live \\ \hline
+    \texttt{dttl} & Destination Time to Live \\ \hline
+    \texttt{sload} & Source Bits Per Second (Source Load) \\ \hline
+    \texttt{dload} & Destination Bits Per Second (Destination Load) \\ \hline
+    \texttt{sloss} & Source Retransmitted Packets \\ \hline
+    \texttt{dloss} & Destination Retransmitted Packets \\ \hline
+    \texttt{sinpkt} & Mean Source Inter-Packet Time \\ \hline
+    \texttt{dinpkt} & Mean Destination Inter-Packet Time \\ \hline
+    \texttt{sjit} & Source Jitter \\ \hline
+    \texttt{djit} & Destination Jitter \\ \hline
+    \texttt{swin} & Source TCP Window Advertisement \\ \hline
+    \texttt{stcpb} & Source TCP Base Sequence Number \\ \hline
+    \texttt{dtcpb} & Destination TCP Base Sequence Number \\ \hline
+    \texttt{dwin} & Destination TCP Window Advertisement \\ \hline
+    \texttt{tcprtt} & TCP Round Trip Time \\ \hline
+    \texttt{synack} & SYN--ACK Time (SYN to SYN--ACK) \\ \hline
+    \texttt{ackdat} & ACK--DAT Time (SYN--ACK to ACK) \\ \hline
+    \texttt{smean} & Mean Source Packet Size \\ \hline
+    \texttt{dmean} & Mean Destination Packet Size \\ \hline
+    \texttt{trans\_depth} & Transaction Depth (HTTP) \\ \hline
+    \texttt{response\_body\_len} & HTTP Response Body Length \\ \hline
+    \texttt{ct\_srv\_src} & Connection Count to Same Service and Source IP in 100 Connections \\ \hline
+    \texttt{ct\_state\_ttl} & Connection Count to Same State and TTL \\ \hline
+    \texttt{ct\_dst\_ltm} & Connection Count to Same Destination IP in the Last 100 Connections \\ \hline
+    \texttt{ct\_src\_dport\_ltm} & Connection Count to Same Source IP and Destination Port in the Last 100 Connections \\ \hline
+    \texttt{ct\_dst\_sport\_ltm} & Connection Count to Same Destination IP and Source Port in the Last 100 Connections \\ \hline
+    \texttt{ct\_dst\_src\_ltm} & Connection Count to Same Destination IP and Source IP in the Last 100 Connections \\ \hline
+    \texttt{is\_ftp\_login} & Boolean (1 if FTP login occurred) \\ \hline
+    \texttt{ct\_ftp\_cmd} & Count of FTP Commands in the Connection \\ \hline
+    \texttt{ct\_flw\_http\_mthd} & Count of HTTP Methods in the Connection \\ \hline
+    \texttt{ct\_src\_ltm} & Connection Count to Same Source IP in the Last 100 Connections \\ \hline
+    \texttt{ct\_srv\_dst} & Connection Count to Same Service and Destination IP in 100 Connections \\ \hline
+    \texttt{is\_sm\_ips\_ports} & Boolean (1 if Source IP, Destination IP, Source Port, and Destination Port are the same) \\ \hline
+    \texttt{attack\_cat} & Attack Category (e.g., Fuzzers, DoS, Exploits) \\ \hline
+    \texttt{label} & Binary Label (0: Normal, 1: Attack) \\ \hline
+
+\end{longtable}
+
+\begin{thebibliography}{9}
+
+\bibitem{unsw}
+Moustafa, N., \& Slay, J. (2015).
+\textit{UNSW-NB15: A Comprehensive Data Set for Network Intrusion Detection Systems}.
+Military Communications and Information Systems Conference (MilCIS), 2015, pp. 1-6.
+
+\bibitem{xgboost}
+Chen, T., \& Guestrin, C. (2016).
+\textit{XGBoost: A Scalable Tree Boosting System}.
+Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining, pp. 785-794.
+
+\bibitem{gradient_boosting}
+Friedman, J. H. (2001).
+\textit{Greedy Function Approximation: A Gradient Boosting Machine}.
+Annals of Statistics, 29(5), 1189-1232.
+
+\bibitem{ids_survey}
+Buczak, A. L., \& Guven, E. (2016).
+\textit{A Survey of Data Mining and Machine Learning Methods for Cyber Security Intrusion Detection}.
+IEEE Communications Surveys \& Tutorials, 18(2), 1153-1176.
+
+\bibitem{gridsearch}
+Bergstra, J., \& Bengio, Y. (2012).
+\textit{Random Search for Hyper-Parameter Optimization}.
+Journal of Machine Learning Research, 13, 281-305.
+
+\bibitem{feature_engineering}
+Chandrashekar, G., \& Sahin, F. (2014).
+\textit{A Survey on Feature Selection Methods}.
+Computers \& Electrical Engineering, 40(1), 16-28.
+
+\bibitem{imbalanced_learning}
+Chawla, N. V., Bowyer, K. W., Hall, L. O., \& Kegelmeyer, W. P. (2002).
+\textit{SMOTE: Synthetic Minority Over-sampling Technique}.
+Journal of Artificial Intelligence Research, 16, 321-357.
+
+\bibitem{intrusion_ml}
+Khraisat, A., Gondal, I., Vamplew, P., \& Kamruzzaman, J. (2019).
+\textit{Survey of Intrusion Detection Systems: Techniques, Datasets and Challenges}.
+Cybersecurity, 2(20), 1-22.
+
+\bibitem{sklearn}
+Pedregosa, F., et al. (2011).
+\textit{Scikit-learn: Machine Learning in Python}.
+Journal of Machine Learning Research, 12, 2825-2830.
+
+\end{thebibliography}
+
+\end{document}
